@@ -4,6 +4,7 @@ import {
   readFileSync,
   existsSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -405,6 +406,32 @@ describe("resolveReferenceImage", () => {
     await expect(resolveReferenceImage(inside)).resolves.toMatch(/^data:image\/png/);
     await expect(resolveReferenceImage(join(tmpdir(), "outside-reference.png")))
       .rejects.toThrow(/outside allowed directory/);
+  });
+
+  it("canonicalizes symlinked MINIMAX_ALLOWED_REFERENCE_ROOTS while still blocking escapes", async () => {
+    const linkParent = mkdtempSync(join(tmpdir(), "minimax-ref-link-"));
+    const outsideDir = mkdtempSync(join(tmpdir(), "minimax-ref-outside-"));
+    try {
+      const linkRoot = join(linkParent, "allowed-link");
+      symlinkSync(tempDir, linkRoot, IS_WINDOWS ? "junction" : "dir");
+      process.env.MINIMAX_ALLOWED_REFERENCE_ROOTS = linkRoot;
+
+      const inside = writeReference("reference.png", Buffer.from(PNG_MAGIC));
+      await expect(resolveReferenceImage(join(linkRoot, "reference.png")))
+        .resolves.toMatch(/^data:image\/png/);
+      await expect(resolveReferenceImage(inside))
+        .resolves.toMatch(/^data:image\/png/);
+
+      const outsideFile = join(outsideDir, "secret.png");
+      writeFileSync(outsideFile, Buffer.from(PNG_MAGIC));
+      const escapeLinkDir = join(tempDir, "escape-dir");
+      symlinkSync(outsideDir, escapeLinkDir, IS_WINDOWS ? "junction" : "dir");
+      await expect(resolveReferenceImage(join(escapeLinkDir, "secret.png")))
+        .rejects.toThrow(/outside allowed directory/);
+    } finally {
+      rmSync(linkParent, { recursive: true, force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 
   it("rejects when the caller signal is already aborted", async () => {

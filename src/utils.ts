@@ -85,21 +85,27 @@ function referenceOutsideAllowedError(resolved: string, allowed: string): Error 
   );
 }
 
-function assertReferencePathAllowed(resolved: string, original: string): void {
-  const allowedRoots = parseAllowedReferenceRoots();
-
-  if (allowedRoots) {
-    if (!allowedRoots.some((root) => isPathInside(resolved, root))) {
-      throw referenceOutsideAllowedError(resolved, allowedRoots.join(delimiter));
+async function expandCanonicalRoots(roots: string[]): Promise<string[]> {
+  const expanded = new Set<string>();
+  for (const root of roots) {
+    expanded.add(root);
+    try {
+      expanded.add(await realpath(root));
+    } catch {
+      // Keep the resolved root when it does not exist yet or cannot be accessed.
     }
-    return;
   }
+  return [...expanded];
+}
 
-  if (isAbsolute(original)) return;
-
-  const cwd = process.cwd();
-  if (!isPathInside(resolved, cwd)) {
-    throw referenceOutsideAllowedError(resolved, cwd);
+function assertReferencePathAllowed(
+  resolved: string,
+  allowedRoots: string[] | null,
+  displayAllowed: string,
+): void {
+  if (!allowedRoots) return;
+  if (!allowedRoots.some((root) => isPathInside(resolved, root))) {
+    throw referenceOutsideAllowedError(resolved, displayAllowed);
   }
 }
 
@@ -122,8 +128,16 @@ export async function resolveReferenceImage(
     return imageFile;
   }
 
+  const configuredRoots = parseAllowedReferenceRoots();
+  const effectiveRoots =
+    configuredRoots ?? (isAbsolute(imageFile) ? null : [process.cwd()]);
+  const allowedRoots = effectiveRoots
+    ? await expandCanonicalRoots(effectiveRoots)
+    : null;
+  const displayAllowed = effectiveRoots ? effectiveRoots.join(delimiter) : "";
+
   const requested = resolve(imageFile);
-  assertReferencePathAllowed(requested, imageFile);
+  assertReferencePathAllowed(requested, allowedRoots, displayAllowed);
 
   let realResolved: string;
   try {
@@ -137,7 +151,7 @@ export async function resolveReferenceImage(
     throw new Error(`Cannot access reference image: ${requested} (${message})`);
   }
 
-  assertReferencePathAllowed(realResolved, imageFile);
+  assertReferencePathAllowed(realResolved, allowedRoots, displayAllowed);
 
   const stats = await stat(realResolved);
   if (!stats.isFile()) {
