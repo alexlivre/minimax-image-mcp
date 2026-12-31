@@ -137,12 +137,18 @@ export async function resolveReferenceImage(
   const displayAllowed = effectiveRoots ? effectiveRoots.join(delimiter) : "";
 
   const requested = resolve(imageFile);
-  assertReferencePathAllowed(requested, allowedRoots, displayAllowed);
+  let requestedAllowed = true;
+  if (allowedRoots) {
+    requestedAllowed = allowedRoots.some((root) => isPathInside(requested, root));
+  }
 
   let realResolved: string;
   try {
     realResolved = await realpath(requested);
   } catch (error) {
+    if (!requestedAllowed) {
+      throw referenceOutsideAllowedError(requested, displayAllowed);
+    }
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
       throw new Error(`Reference image not found: ${requested}`);
